@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Private & Tor JS Auto-Toggle",
+  "version": "1.0.0",
+  "description": "Automatically blocks JavaScript in Brave Private and Tor windows while leaving regular windows untouched.",
+  "permissions": [
+    "contentSettings",
+    "storage",
+    "activeTab"
+  ],
+  "incognito": "spanning",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Private & Tor JS Auto-Toggle"
+  }
+}

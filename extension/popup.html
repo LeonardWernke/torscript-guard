@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Private &amp; Tor JS Auto-Toggle</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="container">
+    <h1>Private &amp; Tor JS</h1>
+    <p class="subtitle">Regular windows stay unchanged.</p>
+
+    <div id="warning" class="banner hidden"></div>
+
+    <section class="card">
+      <div class="row">
+        <div>
+          <div class="label">Auto-block in Private / Tor</div>
+          <div class="hint">Blocks JS automatically when a window opens</div>
+        </div>
+        <label class="switch">
+          <input id="autoBlockToggle" type="checkbox" />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="status-line">
+        <span>Session JavaScript:</span>
+        <strong id="sessionStatus">No Private/Tor window open</strong>
+      </div>
+      <div class="actions">
+        <button id="toggleSessionBtn" type="button">Toggle Session JS</button>
+        <button id="resetBtn" type="button" class="secondary">Reset Site Rules</button>
+      </div>
+    </section>
+
+    <section id="siteCard" class="card hidden">
+      <div class="status-line">
+        <span id="sitePattern" class="mono"></span>
+        <strong id="siteStatus"></strong>
+      </div>
+      <button id="toggleSiteBtn" type="button">Toggle This Site</button>
+    </section>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>
