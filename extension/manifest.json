@@ -1,6 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Private & Tor JS Auto-Toggle",
+  "name": "TorScript Guard — Private & Tor JS Auto-Toggle",
+  "short_name": "TorScript Guard",
   "version": "1.0.0",
   "description": "Automatically blocks JavaScript in Brave Private and Tor windows while leaving regular windows untouched.",
   "permissions": [
@@ -12,8 +13,18 @@
   "background": {
     "service_worker": "background.js"
   },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Private & Tor JS Auto-Toggle"
+    "default_title": "TorScript Guard",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   }
 }
