@@ -59,8 +59,16 @@ This repository provides two ways to work around that gap without modifying your
   ```
 
 ### Known Launcher Caveats
+- Close any window running in the isolated `Brave-Tor-Profile` before toggling JS (`brave-tor-js.ps1` enforces this check so Brave does not overwrite `Preferences` on exit).
 - Because `--tor` is an internal Brave flag, Brave may open a standard window alongside the Tor window on startup, and the isolated profile will download/initialize its Tor component on first launch.
 - For high-assurance anonymity over Tor, the standalone Tor Project **Tor Browser** (with Security Level set to **Safest**) remains the recommended tool.
+
+---
+
+## Resource & Compute Footprint
+
+- **Extension (`extension/`):** Event-driven Manifest V3 service worker with no content scripts, no background polling timers, and no network requests (`host_permissions` is empty; only `contentSettings`, `storage`, and `activeTab` are requested). Sleeps when idle.
+- **Launcher (`launcher/`):** One-shot PowerShell script (~80–150 ms per toggle, zero background daemons). However, launching a second Brave instance with a separate `--user-data-dir` runs an independent browser + Tor process tree and initializes a separate profile directory under `%LOCALAPPDATA%\BraveSoftware\Brave-Tor-Profile`.
 
 ---
 

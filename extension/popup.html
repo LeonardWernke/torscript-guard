@@ -42,8 +42,13 @@
         <span id="sitePattern" class="mono"></span>
         <strong id="siteStatus"></strong>
       </div>
-      <button id="toggleSiteBtn" type="button">Toggle This Site</button>
+      <div class="actions">
+        <button id="toggleSiteBtn" type="button">Toggle This Site</button>
+        <button id="reloadTabBtn" type="button" class="secondary">Reload Tab</button>
+      </div>
     </section>
+
+    <p id="reloadNote" class="hint hidden">Reload the page after toggling for changes to take effect.</p>
   </main>
   <script src="popup.js"></script>
 </body>

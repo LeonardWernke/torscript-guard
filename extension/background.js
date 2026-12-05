@@ -135,7 +135,15 @@ chrome.windows.onCreated.addListener(async (win) => {
     return;
   }
   const autoBlock = await getAutoBlock();
-  if (autoBlock) {
+  if (!autoBlock) {
+    await refreshAllBadges();
+    return;
+  }
+
+  // Only apply auto-block when starting a fresh Private/Tor session so opening a
+  // second window does not override an explicit Allow Session JS choice.
+  const stored = await chrome.storage.local.get(STORAGE_KEYS.SESSION_BLOCKED);
+  if (stored[STORAGE_KEYS.SESSION_BLOCKED] === undefined) {
     await setGlobalIncognitoJs(true);
   } else {
     await refreshAllBadges();

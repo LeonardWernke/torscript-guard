@@ -7,6 +7,8 @@ const siteCard = document.getElementById("siteCard");
 const sitePattern = document.getElementById("sitePattern");
 const siteStatus = document.getElementById("siteStatus");
 const toggleSiteBtn = document.getElementById("toggleSiteBtn");
+const reloadTabBtn = document.getElementById("reloadTabBtn");
+const reloadNote = document.getElementById("reloadNote");
 
 async function sendMessage(payload) {
   return chrome.runtime.sendMessage(payload);
@@ -62,17 +64,28 @@ autoBlockToggle.addEventListener("change", async () => {
 
 toggleSessionBtn.addEventListener("click", async () => {
   await sendMessage({ type: "toggleSession" });
+  reloadNote.classList.remove("hidden");
   await refresh();
 });
 
 resetBtn.addEventListener("click", async () => {
   await sendMessage({ type: "resetOverrides" });
+  reloadNote.classList.remove("hidden");
   await refresh();
 });
 
 toggleSiteBtn.addEventListener("click", async () => {
   await sendMessage({ type: "toggleSite" });
+  reloadNote.classList.remove("hidden");
   await refresh();
+});
+
+reloadTabBtn.addEventListener("click", async () => {
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (activeTab?.id !== undefined) {
+    await chrome.tabs.reload(activeTab.id);
+    reloadNote.classList.add("hidden");
+  }
 });
 
 refresh();

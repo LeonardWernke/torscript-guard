@@ -116,11 +116,27 @@ function Get-JsSettingValue {
     return $null
 }
 
+function Assert-ProfileNotRunning {
+    param([string]$UserDataDir)
+
+    $procs = Get-CimInstance Win32_Process -Filter "Name = 'brave.exe'" -ErrorAction SilentlyContinue
+    if ($procs) {
+        $escapedDir = [regex]::Escape($UserDataDir)
+        $running = $procs | Where-Object { $_.CommandLine -and ($_.CommandLine -match $escapedDir) }
+        if ($running) {
+            throw "An isolated Brave instance using '$UserDataDir' is currently running. Close it before changing Preferences, or Brave will overwrite the change on exit."
+        }
+    }
+}
+
 function Set-JsSettingValue {
     param(
         [string]$PrefsPath,
-        [int]$Value
+        [int]$Value,
+        [string]$UserDataDir
     )
+
+    Assert-ProfileNotRunning -UserDataDir $UserDataDir
 
     $defaultDir = Split-Path -Parent $PrefsPath
     if (-not (Test-Path -LiteralPath $defaultDir)) {
@@ -154,23 +170,23 @@ switch ($Mode) {
         Write-Output "JavaScript : $(Format-JsLabel -Value $current)"
     }
     "off" {
-        Set-JsSettingValue -PrefsPath $prefsPath -Value 2
+        Set-JsSettingValue -PrefsPath $prefsPath -Value 2 -UserDataDir $ProfileDir
         Write-Output "Isolated Tor profile JavaScript set to BLOCKED (2)."
     }
     "on" {
-        Set-JsSettingValue -PrefsPath $prefsPath -Value 1
+        Set-JsSettingValue -PrefsPath $prefsPath -Value 1 -UserDataDir $ProfileDir
         Write-Output "Isolated Tor profile JavaScript set to ALLOWED (1)."
     }
     "toggle" {
         $current = Get-JsSettingValue -PrefsPath $prefsPath
         $next = if ($current -eq 2) { 1 } else { 2 }
-        Set-JsSettingValue -PrefsPath $prefsPath -Value $next
+        Set-JsSettingValue -PrefsPath $prefsPath -Value $next -UserDataDir $ProfileDir
         Write-Output "Isolated Tor profile JavaScript toggled to $(Format-JsLabel -Value $next)."
     }
     "launch" {
         $current = Get-JsSettingValue -PrefsPath $prefsPath
         if ($ForceOff -or $null -eq $current) {
-            Set-JsSettingValue -PrefsPath $prefsPath -Value 2
+            Set-JsSettingValue -PrefsPath $prefsPath -Value 2 -UserDataDir $ProfileDir
             $current = 2
         }
         $braveExe = Find-BraveExecutable
