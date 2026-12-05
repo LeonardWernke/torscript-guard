@@ -17,23 +17,22 @@ async function sendMessage(payload) {
 function renderState(state) {
   autoBlockToggle.checked = Boolean(state.autoBlock);
 
-  if (!state.allowedIncognito) {
+  if (!state.inIncognitoContext) {
     warning.textContent =
-      'Enable "Allow in Private" for this extension in brave://extensions so it can control Private and Tor windows.';
+      "Regular window: JavaScript is untouched. Open a Private or Private with Tor window (with Allow in Private enabled in brave://extensions) to manage JS blocking.";
     warning.classList.remove("hidden");
-  } else {
-    warning.classList.add("hidden");
+    sessionStatus.textContent = "Regular window (ON)";
+    toggleSessionBtn.disabled = true;
+    resetBtn.disabled = true;
+    siteCard.classList.add("hidden");
+    return;
   }
 
-  const controlsReady = state.allowedIncognito && state.hasIncognito;
-  toggleSessionBtn.disabled = !controlsReady;
-  resetBtn.disabled = !controlsReady;
+  warning.classList.add("hidden");
+  toggleSessionBtn.disabled = false;
+  resetBtn.disabled = false;
 
-  if (!state.allowedIncognito) {
-    sessionStatus.textContent = "Permission needed";
-  } else if (!state.hasIncognito) {
-    sessionStatus.textContent = "No Private/Tor window open";
-  } else if (state.globalSetting === "block") {
+  if (state.sessionBlocked) {
     sessionStatus.textContent = "Blocked (OFF)";
     toggleSessionBtn.textContent = "Allow Session JS";
   } else {
@@ -41,12 +40,11 @@ function renderState(state) {
     toggleSessionBtn.textContent = "Block Session JS";
   }
 
-  if (state.allowedIncognito && state.inIncognitoTab && state.sitePattern) {
+  if (state.hostname) {
     siteCard.classList.remove("hidden");
-    sitePattern.textContent = state.sitePattern;
-    const siteBlocked = state.siteSetting === "block";
-    siteStatus.textContent = siteBlocked ? "Blocked" : "Allowed";
-    toggleSiteBtn.textContent = siteBlocked ? "Allow This Site" : "Block This Site";
+    sitePattern.textContent = state.hostname;
+    siteStatus.textContent = state.siteBlocked ? "Blocked" : "Allowed";
+    toggleSiteBtn.textContent = state.siteBlocked ? "Allow This Site" : "Block This Site";
   } else {
     siteCard.classList.add("hidden");
   }
@@ -59,6 +57,9 @@ async function refresh() {
 
 autoBlockToggle.addEventListener("change", async () => {
   await sendMessage({ type: "setAutoBlock", enabled: autoBlockToggle.checked });
+  if (autoBlockToggle.checked) {
+    reloadNote.classList.remove("hidden");
+  }
   await refresh();
 });
 

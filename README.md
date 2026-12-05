@@ -22,14 +22,15 @@ Brave does not currently have a native setting or policy to disable JavaScript *
 
 ## Option 1: Browser Extension (`extension/`)
 
-A lightweight **Manifest V3** extension that automatically disables JavaScript in Brave **Private** and **Private with Tor** sessions using `chrome.contentSettings.javascript` (`incognito_session_only` scope).
+A lightweight **Manifest V3** extension running in **`"incognito": "split"`** mode so Brave spawns an isolated service worker inside Private and Tor contexts while leaving regular windows untouched.
 
 ### Features
-- **Auto-block on window open:** Automatically sets `<all_urls>` JavaScript to `block` when a fresh Private or Tor session starts, leaving normal windows untouched.
-- **One-click session toggle:** Flip JavaScript **OFF / ON** for the active Private/Tor session from the toolbar popup.
-- **Per-site allowlist/blocklist:** Toggle JavaScript for the current site origin only within the Private/Tor session, with a **Reload Tab** button.
-- **Ephemeral rules:** `incognito_session_only` rules vanish automatically when the last Private/Tor window closes.
-- **Live tab badge:** Displays `OFF` / `ON` on Private/Tor tabs and stays blank on regular tabs.
+- **DNR Script Blocking:** Blocks external `<script>` network requests via `chrome.declarativeNetRequest` session rules.
+- **CSP `script-src 'none'`:** Appends `Content-Security-Policy: script-src 'none';` on `main_frame` / `sub_frame` responses to block inline `<script>`, `eval()`, and inline event handlers even where `contentSettings` does not reach Brave's isolated Tor profile.
+- **Content Settings Sync:** Also sets `chrome.contentSettings.javascript` (`incognito_session_only`) where supported.
+- **One-click session & per-site toggles:** Flip JavaScript **OFF / ON** for the active Private/Tor session or allowlist/blocklist the current domain, with a **Reload Tab** button.
+- **Ephemeral session state:** Rules and domain overrides live in `chrome.storage.session` / DNR session rules and clear automatically when the Private/Tor session closes.
+- **Live tab badge:** Displays `OFF` / `ON` in Private/Tor windows and stays blank in regular windows.
 
 ### Installation (Brave / Chromium)
 1. Open `brave://extensions` in Brave.
@@ -79,7 +80,7 @@ A standalone Windows launcher and toggle script that runs Brave Tor in an isolat
 
 ## Resource & Compute Footprint
 
-- **Extension (`extension/`):** Event-driven Manifest V3 service worker with no content scripts, no background polling timers, and no network requests (`host_permissions` is empty; only `contentSettings`, `storage`, and `activeTab` are requested). Sleeps when idle.
+- **Extension (`extension/`):** Event-driven `"incognito": "split"` Manifest V3 service worker with no content scripts, no background polling timers, and no outbound network requests (`declarativeNetRequest` evaluates rules natively inside Chromium's network stack). Sleeps when idle.
 - **Launcher (`launcher/`):** One-shot PowerShell script (~80–150 ms per toggle, zero background daemons). Launching a second `--user-data-dir` runs a separate Brave + Tor process tree and initializes a separate profile directory under `%LOCALAPPDATA%\BraveSoftware\Brave-Tor-Profile`.
 
 ---

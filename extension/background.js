@@ -1,19 +1,26 @@
+const IN_INCOGNITO = Boolean(chrome.extension?.inIncognitoContext);
+
 const STORAGE_KEYS = {
   AUTO_BLOCK: "autoBlock",
-  SESSION_BLOCKED: "sessionBlocked"
+  SESSION_BLOCKED: "sessionBlocked",
+  ALLOWED_DOMAINS: "allowedDomains",
+  BLOCKED_DOMAINS: "blockedDomains"
 };
 
-const PROBE_URL = "https://example.com/";
+const RULE_IDS = {
+  GLOBAL_BLOCK_SCRIPTS: 1,
+  GLOBAL_CSP_NO_JS: 2,
+  SITE_BLOCK_SCRIPTS: 3,
+  SITE_CSP_NO_JS: 4
+};
 
-function isAllowedIncognito() {
-  return new Promise((resolve) => {
-    chrome.extension.isAllowedIncognitoAccess((allowed) => resolve(Boolean(allowed)));
-  });
-}
+const ALL_RULE_IDS = Object.values(RULE_IDS);
 
-async function getIncognitoWindows() {
-  const windows = await chrome.windows.getAll();
-  return windows.filter((w) => w.incognito);
+let syncQueue = Promise.resolve();
+
+function enqueueSync(fn) {
+  syncQueue = syncQueue.then(fn, fn);
+  return syncQueue;
 }
 
 async function getAutoBlock() {
@@ -21,75 +28,164 @@ async function getAutoBlock() {
   return Boolean(data[STORAGE_KEYS.AUTO_BLOCK]);
 }
 
-async function getEffectiveIncognitoSetting(url = PROBE_URL) {
+async function getSessionState() {
+  const autoBlock = await getAutoBlock();
+  if (!IN_INCOGNITO) {
+    return {
+      inIncognitoContext: false,
+      autoBlock,
+      sessionBlocked: false,
+      allowedDomains: [],
+      blockedDomains: []
+    };
+  }
+
+  const data = await chrome.storage.session.get({
+    [STORAGE_KEYS.SESSION_BLOCKED]: null,
+    [STORAGE_KEYS.ALLOWED_DOMAINS]: [],
+    [STORAGE_KEYS.BLOCKED_DOMAINS]: []
+  });
+
+  let sessionBlocked = data[STORAGE_KEYS.SESSION_BLOCKED];
+  if (sessionBlocked === null) {
+    sessionBlocked = autoBlock;
+    await chrome.storage.session.set({ [STORAGE_KEYS.SESSION_BLOCKED]: sessionBlocked });
+  }
+
+  return {
+    inIncognitoContext: true,
+    autoBlock,
+    sessionBlocked: Boolean(sessionBlocked),
+    allowedDomains: Array.isArray(data[STORAGE_KEYS.ALLOWED_DOMAINS]) ? data[STORAGE_KEYS.ALLOWED_DOMAINS] : [],
+    blockedDomains: Array.isArray(data[STORAGE_KEYS.BLOCKED_DOMAINS]) ? data[STORAGE_KEYS.BLOCKED_DOMAINS] : []
+  };
+}
+
+function buildDnrRules(state) {
+  const rules = [];
+
+  if (state.sessionBlocked) {
+    const scriptCond = {
+      resourceTypes: ["script"]
+    };
+    const docCond = {
+      resourceTypes: ["main_frame", "sub_frame"]
+    };
+    if (state.allowedDomains.length > 0) {
+      scriptCond.excludedInitiatorDomains = state.allowedDomains;
+      docCond.excludedRequestDomains = state.allowedDomains;
+      docCond.excludedInitiatorDomains = state.allowedDomains;
+    }
+
+    rules.push(
+      {
+        id: RULE_IDS.GLOBAL_BLOCK_SCRIPTS,
+        priority: 1,
+        action: { type: "block" },
+        condition: scriptCond
+      },
+      {
+        id: RULE_IDS.GLOBAL_CSP_NO_JS,
+        priority: 1,
+        action: {
+          type: "modifyHeaders",
+          responseHeaders: [
+            {
+              header: "Content-Security-Policy",
+              operation: "append",
+              value: "script-src 'none';"
+            }
+          ]
+        },
+        condition: docCond
+      }
+    );
+  } else if (state.blockedDomains.length > 0) {
+    rules.push(
+      {
+        id: RULE_IDS.SITE_BLOCK_SCRIPTS,
+        priority: 2,
+        action: { type: "block" },
+        condition: {
+          resourceTypes: ["script"],
+          initiatorDomains: state.blockedDomains
+        }
+      },
+      {
+        id: RULE_IDS.SITE_CSP_NO_JS,
+        priority: 2,
+        action: {
+          type: "modifyHeaders",
+          responseHeaders: [
+            {
+              header: "Content-Security-Policy",
+              operation: "append",
+              value: "script-src 'none';"
+            }
+          ]
+        },
+        condition: {
+          resourceTypes: ["main_frame", "sub_frame"],
+          requestDomains: state.blockedDomains
+        }
+      }
+    );
+  }
+
+  return rules;
+}
+
+async function applyContentSettingsBestEffort(state) {
+  if (!chrome.contentSettings?.javascript) {
+    return;
+  }
+
   try {
-    const result = await chrome.contentSettings.javascript.get({
-      primaryUrl: url,
-      incognito: true
+    await chrome.contentSettings.javascript.clear({ scope: "incognito_session_only" });
+    await chrome.contentSettings.javascript.set({
+      primaryPattern: "<all_urls>",
+      setting: state.sessionBlocked ? "block" : "allow",
+      scope: "incognito_session_only"
     });
-    return result?.setting || "allow";
+
+    const overrideDomains = state.sessionBlocked ? state.allowedDomains : state.blockedDomains;
+    const overrideSetting = state.sessionBlocked ? "allow" : "block";
+    for (const domain of overrideDomains) {
+      await chrome.contentSettings.javascript.set({
+        primaryPattern: `*://${domain}/*`,
+        setting: overrideSetting,
+        scope: "incognito_session_only"
+      });
+    }
   } catch {
-    return null;
+    // Tor profiles in Brave may isolate contentSettings; DNR rules still enforce JS blocking.
   }
 }
 
-async function setGlobalIncognitoJs(block) {
-  const allowed = await isAllowedIncognito();
-  if (!allowed) {
-    return { ok: false, reason: "incognito_access_disabled" };
+async function syncProtection() {
+  if (!IN_INCOGNITO) {
+    await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: ALL_RULE_IDS }).catch(() => {});
+    await chrome.action.setBadgeText({ text: "" }).catch(() => {});
+    return;
   }
 
-  const incognitoWindows = await getIncognitoWindows();
-  if (incognitoWindows.length === 0) {
-    return { ok: false, reason: "no_incognito_window" };
-  }
+  const state = await getSessionState();
+  const addRules = buildDnrRules(state);
 
-  const setting = block ? "block" : "allow";
-  await chrome.contentSettings.javascript.set({
-    primaryPattern: "<all_urls>",
-    setting,
-    scope: "incognito_session_only"
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: ALL_RULE_IDS,
+    addRules
   });
 
-  await chrome.storage.local.set({ [STORAGE_KEYS.SESSION_BLOCKED]: block });
-  await refreshAllBadges();
-  return { ok: true, setting };
-}
+  await applyContentSettingsBestEffort(state);
 
-async function updateBadgeForTab(tab) {
-  if (!tab || tab.id === undefined) {
-    return;
-  }
-
-  if (!tab.incognito) {
-    await chrome.action.setBadgeText({ tabId: tab.id, text: "" });
-    return;
-  }
-
-  const allowed = await isAllowedIncognito();
-  if (!allowed) {
-    await chrome.action.setBadgeText({ tabId: tab.id, text: "!" });
-    await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: "#d97706" });
-    return;
-  }
-
-  const probe = tab.url && /^https?:\/\//i.test(tab.url) ? tab.url : PROBE_URL;
-  const setting = await getEffectiveIncognitoSetting(probe);
-  const blocked = setting === "block";
-
-  await chrome.action.setBadgeText({ tabId: tab.id, text: blocked ? "OFF" : "ON" });
+  await chrome.action.setBadgeText({ text: state.sessionBlocked ? "OFF" : "ON" });
   await chrome.action.setBadgeBackgroundColor({
-    tabId: tab.id,
-    color: blocked ? "#dc2626" : "#16a34a"
+    color: state.sessionBlocked ? "#dc2626" : "#16a34a"
   });
 }
 
-async function refreshAllBadges() {
-  const tabs = await chrome.tabs.query({});
-  await Promise.all(tabs.map((tab) => updateBadgeForTab(tab).catch(() => {})));
-}
-
-function toOriginPattern(rawUrl) {
+function extractHostname(rawUrl) {
   if (!rawUrl) {
     return null;
   }
@@ -98,168 +194,107 @@ function toOriginPattern(rawUrl) {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return null;
     }
-    return `${parsed.origin}/*`;
+    return parsed.hostname.toLowerCase();
   } catch {
     return null;
   }
 }
 
-async function initializeIncognitoIfNeeded() {
-  const autoBlock = await getAutoBlock();
-  if (!autoBlock) {
-    await refreshAllBadges();
-    return;
+function isDomainBlocked(hostname, state) {
+  if (!hostname) {
+    return state.sessionBlocked;
   }
-
-  const incognitoWindows = await getIncognitoWindows();
-  if (incognitoWindows.length > 0) {
-    const stored = await chrome.storage.local.get(STORAGE_KEYS.SESSION_BLOCKED);
-    const desiredBlock = stored[STORAGE_KEYS.SESSION_BLOCKED] ?? true;
-    await setGlobalIncognitoJs(Boolean(desiredBlock));
-  } else {
-    await chrome.storage.local.remove(STORAGE_KEYS.SESSION_BLOCKED);
-    await refreshAllBadges();
+  if (state.sessionBlocked) {
+    return !state.allowedDomains.includes(hostname);
   }
+  return state.blockedDomains.includes(hostname);
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  initializeIncognitoIfNeeded().catch(() => {});
+  enqueueSync(syncProtection).catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  initializeIncognitoIfNeeded().catch(() => {});
+  enqueueSync(syncProtection).catch(() => {});
 });
 
-chrome.windows.onCreated.addListener(async (win) => {
-  if (!win.incognito) {
-    return;
-  }
-  const autoBlock = await getAutoBlock();
-  if (!autoBlock) {
-    await refreshAllBadges();
-    return;
-  }
-
-  // Only apply auto-block when starting a fresh Private/Tor session so opening a
-  // second window does not override an explicit Allow Session JS choice.
-  const stored = await chrome.storage.local.get(STORAGE_KEYS.SESSION_BLOCKED);
-  if (stored[STORAGE_KEYS.SESSION_BLOCKED] === undefined) {
-    await setGlobalIncognitoJs(true);
-  } else {
-    await refreshAllBadges();
-  }
-});
-
-chrome.windows.onRemoved.addListener(async () => {
-  const incognitoWindows = await getIncognitoWindows();
-  if (incognitoWindows.length === 0) {
-    await chrome.storage.local.remove(STORAGE_KEYS.SESSION_BLOCKED);
-  }
-});
-
-chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    await updateBadgeForTab(tab);
-  } catch {
-    // Tab may have closed before query completed.
-  }
-});
-
-chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-  if (changeInfo.url || changeInfo.status === "complete") {
-    updateBadgeForTab(tab).catch(() => {});
+chrome.windows.onCreated.addListener(() => {
+  if (IN_INCOGNITO) {
+    enqueueSync(syncProtection).catch(() => {});
   }
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     if (message?.type === "getState") {
-      const [autoBlock, allowedIncognito, incognitoWindows, activeTabs] = await Promise.all([
-        getAutoBlock(),
-        isAllowedIncognito(),
-        getIncognitoWindows(),
-        chrome.tabs.query({ active: true, currentWindow: true })
-      ]);
-
-      const activeTab = activeTabs[0] || null;
-      const hasIncognito = incognitoWindows.length > 0;
-      const globalSetting = hasIncognito && allowedIncognito
-        ? await getEffectiveIncognitoSetting(PROBE_URL)
-        : null;
-
-      const sitePattern = activeTab?.incognito ? toOriginPattern(activeTab.url) : null;
-      const siteSetting = sitePattern && allowedIncognito
-        ? await getEffectiveIncognitoSetting(activeTab.url)
-        : null;
+      const state = await getSessionState();
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const hostname = IN_INCOGNITO ? extractHostname(activeTab?.url) : null;
+      const siteBlocked = hostname ? isDomainBlocked(hostname, state) : null;
 
       return {
-        autoBlock,
-        allowedIncognito,
-        hasIncognito,
-        inIncognitoTab: Boolean(activeTab?.incognito),
-        globalSetting,
-        sitePattern,
-        siteSetting
+        inIncognitoContext: IN_INCOGNITO,
+        autoBlock: state.autoBlock,
+        sessionBlocked: state.sessionBlocked,
+        hostname,
+        siteBlocked,
+        overrideCount: state.sessionBlocked ? state.allowedDomains.length : state.blockedDomains.length
       };
     }
 
     if (message?.type === "setAutoBlock") {
       const enabled = Boolean(message.enabled);
       await chrome.storage.local.set({ [STORAGE_KEYS.AUTO_BLOCK]: enabled });
-      if (enabled) {
-        await setGlobalIncognitoJs(true);
-      } else {
-        await refreshAllBadges();
+      if (IN_INCOGNITO && enabled) {
+        await chrome.storage.session.set({ [STORAGE_KEYS.SESSION_BLOCKED]: true });
+        await enqueueSync(syncProtection);
       }
       return { ok: true };
     }
 
+    if (!IN_INCOGNITO) {
+      return { ok: false, reason: "regular_window" };
+    }
+
     if (message?.type === "toggleSession") {
-      const current = await getEffectiveIncognitoSetting(PROBE_URL);
-      const nextBlock = current !== "block";
-      return setGlobalIncognitoJs(nextBlock);
+      const state = await getSessionState();
+      await chrome.storage.session.set({
+        [STORAGE_KEYS.SESSION_BLOCKED]: !state.sessionBlocked
+      });
+      await enqueueSync(syncProtection);
+      return { ok: true };
     }
 
     if (message?.type === "toggleSite") {
-      const allowed = await isAllowedIncognito();
-      if (!allowed) {
-        return { ok: false, reason: "incognito_access_disabled" };
-      }
-
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      const pattern = activeTab?.incognito ? toOriginPattern(activeTab.url) : null;
-      if (!pattern) {
+      const hostname = extractHostname(activeTab?.url);
+      if (!hostname) {
         return { ok: false, reason: "invalid_site" };
       }
 
-      const current = await getEffectiveIncognitoSetting(activeTab.url);
-      const nextSetting = current === "block" ? "allow" : "block";
-      await chrome.contentSettings.javascript.set({
-        primaryPattern: pattern,
-        setting: nextSetting,
-        scope: "incognito_session_only"
-      });
-      await updateBadgeForTab(activeTab);
-      return { ok: true, setting: nextSetting, pattern };
+      const state = await getSessionState();
+      if (state.sessionBlocked) {
+        const nextAllowed = state.allowedDomains.includes(hostname)
+          ? state.allowedDomains.filter((d) => d !== hostname)
+          : [...state.allowedDomains, hostname];
+        await chrome.storage.session.set({ [STORAGE_KEYS.ALLOWED_DOMAINS]: nextAllowed });
+      } else {
+        const nextBlocked = state.blockedDomains.includes(hostname)
+          ? state.blockedDomains.filter((d) => d !== hostname)
+          : [...state.blockedDomains, hostname];
+        await chrome.storage.session.set({ [STORAGE_KEYS.BLOCKED_DOMAINS]: nextBlocked });
+      }
+
+      await enqueueSync(syncProtection);
+      return { ok: true };
     }
 
     if (message?.type === "resetOverrides") {
-      const allowed = await isAllowedIncognito();
-      if (!allowed) {
-        return { ok: false, reason: "incognito_access_disabled" };
-      }
-      const incognitoWindows = await getIncognitoWindows();
-      if (incognitoWindows.length === 0) {
-        return { ok: false, reason: "no_incognito_window" };
-      }
-      await chrome.contentSettings.javascript.clear({ scope: "incognito_session_only" });
-      const autoBlock = await getAutoBlock();
-      if (autoBlock) {
-        await setGlobalIncognitoJs(true);
-      } else {
-        await refreshAllBadges();
-      }
+      await chrome.storage.session.set({
+        [STORAGE_KEYS.ALLOWED_DOMAINS]: [],
+        [STORAGE_KEYS.BLOCKED_DOMAINS]: []
+      });
+      await enqueueSync(syncProtection);
       return { ok: true };
     }
 
@@ -270,3 +305,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   return true;
 });
+
+// Ensure DNR rules are applied as soon as the split incognito/Tor worker spins up.
+enqueueSync(syncProtection).catch(() => {});
