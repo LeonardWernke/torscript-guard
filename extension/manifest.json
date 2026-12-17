@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TorScript Guard — Private & Tor JS Auto-Toggle",
   "short_name": "TorScript Guard",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Automatically blocks JavaScript in Brave Private and Tor windows while leaving regular windows untouched.",
   "permissions": [
     "contentSettings",
